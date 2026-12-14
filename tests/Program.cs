@@ -19,3 +19,11 @@ Equal(state.Record(20, 35, 15), null, "direct critical alert covers low alert");
 Equal(Releases.ParseTag("v1.2.3"), new Version(1, 2, 3, 0), "stable release tag");
 Equal(Releases.ParseTag("v1.2.3-preview"), null, "reject pre-release tag");
 Equal(Releases.ParseTag("v1.2"), null, "reject abbreviated version");
+
+var bar = new System.Drawing.Rectangle(0, 1032, 1920, 48);
+var tray = new System.Drawing.Rectangle(1670, 1032, 250, 48);
+var taskbar = new TaskbarLayout(0, bar, tray, 1, CenterAligned: true);
+var indicator = taskbar.Battery(2);
+Equal(indicator.Right < tray.Left && bar.Contains(indicator), true, "battery stays clear of the notification area");
+Equal(taskbar.Battery(0).IsEmpty, true, "hide battery indicator with no devices");
+Equal((taskbar with { Tray = tray with { X = 1220 } }).Battery(5).IsEmpty, true, "hide battery indicator when space is limited");

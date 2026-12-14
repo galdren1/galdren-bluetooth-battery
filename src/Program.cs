@@ -64,6 +64,7 @@ internal sealed class BatteryWindow : Form
     private readonly TableLayoutPanel devices = new() { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1 };
     private readonly Label summary = new() { AutoSize = true };
     private readonly List<Bitmap> glyphs = new();
+    private TaskbarBatteryStrip? strip;
     private readonly CancellationTokenSource lifetime = new();
     private readonly Windows.Devices.Enumeration.DeviceWatcher[] watchers;
     private readonly WindowsFormsSynchronizationContext ui = new();
@@ -217,6 +218,7 @@ internal sealed class BatteryWindow : Form
 
     private void Render()
     {
+        UpdateStrip();
         refreshButton.Enabled = !refreshing;
         summary.Text = refreshing ? T("Reading connected devices…", "Читаем данные устройств…") :
             failed ? T("Bluetooth is unavailable. Try refreshing.", "Bluetooth недоступен. Попробуйте обновить данные.") :
@@ -262,6 +264,18 @@ internal sealed class BatteryWindow : Form
             devices.Controls.Add(row, 0, devices.RowCount++);
         }
         devices.ResumeLayout();
+    }
+
+    private void UpdateStrip()
+    {
+        if (!settings.Taskbar)
+        {
+            strip?.Dispose();
+            strip = null;
+            return;
+        }
+        if (strip is null && readings.Length == 0) return;
+        (strip ??= new()).SetReadings(readings);
     }
 
     private async void RefreshReadings()
@@ -368,6 +382,7 @@ internal sealed class BatteryWindow : Form
             }
             timer.Dispose();
             connectionDelay.Dispose();
+            strip?.Dispose();
             tray.Dispose();
             menu.Dispose();
             brand.Dispose();

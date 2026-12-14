@@ -15,6 +15,7 @@ internal sealed class DesktopSettings
 {
     public string Language { get; set; } = "system";
     public string Theme { get; set; } = "system";
+    public bool Taskbar { get; set; } = true;
     public bool Alerts { get; set; } = true;
     public int Low { get; set; } = 20;
     public int Critical { get; set; } = 10;

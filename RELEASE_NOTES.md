@@ -1,6 +1,6 @@
 ## Bluetooth Battery 1.0.0
 
-The first standalone release adds a device list, tray monitoring, configurable battery alerts, English and Russian, and light and dark themes. Under **Assets**, download the Windows x64 MSI and its SHA-256 file. Open the MSI to install for your Windows account. The installer includes the runtime and is unsigned.
+The first standalone release adds a device list, a battery indicator on the taskbar, tray monitoring, configurable alerts, English and Russian, and light and dark themes. Under **Assets**, download the Windows x64 MSI and its SHA-256 file. Open the MSI to install for your Windows account. The installer includes the runtime and is unsigned.
 
 Requires Windows 11 x64 and a Bluetooth adapter. A connected device can show **Not reported** if Windows or the accessory supplies no usable battery reading. Windows 10 and ARM64 were outside the test matrix.
 

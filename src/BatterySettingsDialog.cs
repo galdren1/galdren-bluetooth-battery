@@ -55,6 +55,8 @@ internal sealed class BatterySettingsDialog : Form
         Row(T("Critical threshold (%)", "Критический заряд (%)"), critical);
         var startup = new CheckBox { Checked = DesktopSettings.StartsWithWindows(product), AutoSize = true };
         Row(T("Start with Windows", "Запускать вместе с Windows"), startup);
+        var taskbar = new CheckBox { Checked = settings.Taskbar, AutoSize = true };
+        Row(T("Show levels on the taskbar", "Заряд на панели задач"), taskbar);
         var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new(0, 12, 0, 0) };
         var save = new Button { Text = T("Save", "Сохранить"), AutoSize = true };
         var cancel = new Button { Text = T("Cancel", "Отмена"), AutoSize = true, DialogResult = DialogResult.Cancel };
@@ -77,13 +79,14 @@ internal sealed class BatterySettingsDialog : Form
             {
                 var next = new DesktopSettings
                 {
-                    Theme = themes[theme.SelectedIndex], Language = languages[language.SelectedIndex],
+                    Theme = themes[theme.SelectedIndex], Language = languages[language.SelectedIndex], Taskbar = taskbar.Checked,
                     Alerts = alerts.Checked, Low = (int)low.Value, Critical = (int)critical.Value
                 };
                 DesktopSettings.SetStartWithWindows(product, startup.Checked);
                 next.Save(product);
                 settings.Theme = next.Theme;
                 settings.Language = next.Language;
+                settings.Taskbar = next.Taskbar;
                 settings.Alerts = next.Alerts;
                 settings.Low = next.Low;
                 settings.Critical = next.Critical;
