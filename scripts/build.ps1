@@ -9,7 +9,7 @@ try {
     if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw 'Expected a version in X.Y.Z format.' }
     dotnet run --project tests/Tests.csproj -c Release
     $publishOptions = @('-c','Release','-r','win-x64','--self-contained','-p:PublishSingleFile=true',
-        '-p:IncludeNativeLibrariesForSelfExtract=true','-p:EnableCompressionInSingleFile=true',
+        '-p:IncludeNativeLibrariesForSelfExtract=true','-p:EnableCompressionInSingleFile=false',
         '-p:DebugType=none',"-p:Version=$Version",'-o','artifacts/publish')
     dotnet publish src/Galdren.Battery.csproj @publishOptions
     $assets = Get-Content -Raw 'src/obj/project.assets.json' | ConvertFrom-Json -AsHashtable

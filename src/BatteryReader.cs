@@ -20,42 +20,44 @@ internal static class BatteryReader
     private static DeviceWatcher CreateWatcher(string selector) =>
         DeviceInformation.CreateWatcher(selector, [EndpointConnected], DeviceInformationKind.AssociationEndpoint);
 
-    internal static async Task<BatteryReading[]> ReadAsync()
+    internal static async Task<BatteryReading[]> ReadAsync(CancellationToken cancellation = default)
     {
-        var lowEnergy = FindConnectedAsync(LowEnergySelector());
-        var classic = FindConnectedAsync(ClassicSelector());
-        await Task.WhenAll(lowEnergy, classic);
+        var lowEnergy = FindConnectedAsync(LowEnergySelector(), cancellation);
+        var classic = FindConnectedAsync(ClassicSelector(), cancellation);
+        await Task.WhenAll(lowEnergy, classic).ConfigureAwait(false);
         if (lowEnergy.Result.Count == 0 && classic.Result.Count == 0) return [];
-        var windows = await Task.Run(WindowsBatteryProperties.Read);
-        var readings = await Task.WhenAll(lowEnergy.Result.Select(endpoint => ReadEndpointAsync(endpoint, windows, true))
-            .Concat(classic.Result.Select(endpoint => ReadEndpointAsync(endpoint, windows, false))));
+        var windows = (await Task.Run(WindowsBatteryProperties.Read, cancellation).ConfigureAwait(false))
+            .GroupBy(item => item.Container)
+            .ToDictionary(group => group.Key, group => group.Select(item => item.Level).Distinct().Take(2).ToArray());
+        var readings = await Task.WhenAll(lowEnergy.Result.Select(endpoint => ReadEndpointAsync(endpoint, windows, true, cancellation))
+            .Concat(classic.Result.Select(endpoint => ReadEndpointAsync(endpoint, windows, false, cancellation)))).ConfigureAwait(false);
         return readings.GroupBy(reading => reading.Id).Select(group => group.FirstOrDefault(item => item.Level.HasValue) ?? group.First()).ToArray();
     }
 
-    private static Task<DeviceInformationCollection> FindConnectedAsync(string selector) =>
-        DeviceInformation.FindAllAsync(selector, [EndpointContainer], DeviceInformationKind.AssociationEndpoint).AsTask();
+    private static Task<DeviceInformationCollection> FindConnectedAsync(string selector, CancellationToken cancellation) =>
+        DeviceInformation.FindAllAsync(selector, [EndpointContainer], DeviceInformationKind.AssociationEndpoint).AsTask(cancellation);
 
-    private static async Task<BatteryReading> ReadEndpointAsync(DeviceInformation endpoint, WindowsBatteryProperties.Reading[] windows, bool lowEnergy)
+    private static async Task<BatteryReading> ReadEndpointAsync(DeviceInformation endpoint, Dictionary<Guid, int[]> windows,
+        bool lowEnergy, CancellationToken cancellation)
     {
         endpoint.Properties.TryGetValue(EndpointContainer, out var container);
         bool hasContainer = container is Guid id && id != Guid.Empty;
-        var matching = hasContainer
-            ? windows.Where(item => Equals(item.Container, container)).Select(item => item.Level).Distinct().Take(2).ToArray()
-            : [];
+        var matching = hasContainer ? windows.GetValueOrDefault((Guid)container!) : null;
         string key = hasContainer ? container!.ToString()! : endpoint.Id;
         if (matching is [var battery])
             return new BatteryReading(key, endpoint.Name, battery);
         if (lowEnergy)
-            return (await ReadDeviceAsync(endpoint)) with { Id = key };
+            return (await ReadDeviceAsync(endpoint, cancellation).ConfigureAwait(false)) with { Id = key };
         return new BatteryReading(key, endpoint.Name, null);
     }
 
-    private static async Task<BatteryReading> ReadDeviceAsync(DeviceInformation device)
+    private static async Task<BatteryReading> ReadDeviceAsync(DeviceInformation device, CancellationToken cancellation)
     {
         int? level = null;
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            timeout.CancelAfter(TimeSpan.FromSeconds(6));
             using var bluetooth = await BluetoothLEDevice.FromIdAsync(device.Id).AsTask(timeout.Token);
             if (bluetooth?.ConnectionStatus == BluetoothConnectionStatus.Connected)
             {
@@ -86,7 +88,8 @@ internal static class BatteryReader
                 }
             }
         }
-        catch (Exception error) when (error is COMException or UnauthorizedAccessException or OperationCanceledException or InvalidOperationException)
+        catch (Exception error) when (!cancellation.IsCancellationRequested &&
+            error is (COMException or UnauthorizedAccessException or OperationCanceledException or InvalidOperationException))
         {
             // Some connected devices do not expose Battery Service to desktop apps.
         }

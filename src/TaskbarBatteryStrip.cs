@@ -12,6 +12,9 @@ internal sealed class TaskbarBatteryStrip : NativeWindow, IDisposable
     private bool repaint;
     private bool shown;
     private bool dark;
+    private bool highContrast;
+    private nint foregroundHook;
+    private readonly WinEvent foreground;
 
     internal TaskbarBatteryStrip()
     {
@@ -22,7 +25,8 @@ internal sealed class TaskbarBatteryStrip : NativeWindow, IDisposable
             Style = unchecked((int)0x80000000),
             ExStyle = 0x080800A8, // NoActivate, Layered, ToolWindow, Transparent, TopMost
         });
-        timer.Tick += (_, _) => UpdatePosition();
+        timer.Tick += (_, _) => RefreshPosition();
+        foreground = (_, _, _, _, _, _, _) => RefreshPosition();
     }
 
     internal void SetReadings(BatteryReading[] devices)
@@ -32,7 +36,17 @@ internal sealed class TaskbarBatteryStrip : NativeWindow, IDisposable
         repaint |= !readings.SequenceEqual(sorted);
         readings = sorted;
         timer.Enabled = readings.Length > 0;
+        if (timer.Enabled && foregroundHook == 0)
+            foregroundHook = SetWinEventHook(3, 3, 0, foreground, 0, 0, 0x0002);
+        else if (!timer.Enabled) StopHook();
+        RefreshPosition();
+    }
+
+    private void RefreshPosition()
+    {
         UpdatePosition();
+        int interval = shown ? 1_100 : 3_000;
+        if (timer.Interval != interval) timer.Interval = interval;
     }
 
     private void UpdatePosition()
@@ -48,14 +62,23 @@ internal sealed class TaskbarBatteryStrip : NativeWindow, IDisposable
         while (bounds.IsEmpty && count > 1) bounds = layout.Battery(--count);
         if (bounds.IsEmpty) { Hide(); return; }
         bool newDark = TaskbarLayout.Dark;
-        repaint |= dark != newDark;
+        bool newHighContrast = SystemInformation.HighContrast;
+        repaint |= dark != newDark || highContrast != newHighContrast;
         bool reposition = !shown || bounds != lastBounds || layout.Handle != lastTaskbar;
         if (!reposition && !repaint)
         {
             if (TaskbarLayout.IsBehindTaskbar(Handle, layout.Handle)) Raise();
             return;
         }
+        if (shown && !repaint && bounds.Size == lastBounds.Size &&
+            SetWindowPos(Handle, new nint(-1), bounds.X, bounds.Y, bounds.Width, bounds.Height, 0x0010))
+        {
+            lastBounds = bounds;
+            lastTaskbar = layout.Handle;
+            return;
+        }
         dark = newDark;
+        highContrast = newHighContrast;
         int width = bounds.Width, height = bounds.Height;
         float scale = (float)layout.Scale;
         const int deviceSpacing = 57;
@@ -67,7 +90,7 @@ internal sealed class TaskbarBatteryStrip : NativeWindow, IDisposable
         graphics.ScaleTransform(scale, scale);
         using var separator = new Pen(Color.FromArgb(95, 173, 175, 178));
         graphics.DrawLine(separator, 0.5f, 3, 0.5f, 21);
-        Color color = SystemInformation.HighContrast ? SystemColors.MenuText : dark ? Color.WhiteSmoke : Color.FromArgb(29, 26, 34);
+        Color color = highContrast ? SystemColors.MenuText : dark ? Color.WhiteSmoke : Color.FromArgb(29, 26, 34);
         using var brush = new SolidBrush(color);
         using var font = new Font("Segoe UI", 12, GraphicsUnit.Pixel);
         for (int i = 0; i < count; i++)
@@ -75,7 +98,7 @@ internal sealed class TaskbarBatteryStrip : NativeWindow, IDisposable
             var reading = readings[i];
             using var glyph = TrayGlyph.Draw(TrayGlyph.GetKind(reading.Name), (int)Math.Ceiling(18 * scale));
             float left = inset + deviceSpacing * i;
-            if (dark && !SystemInformation.HighContrast) graphics.DrawImage(glyph, left, 3, 18, 18);
+            if (dark && !highContrast) graphics.DrawImage(glyph, left, 3, 18, 18);
             else
             {
                 using var tint = new ImageAttributes();
@@ -129,8 +152,16 @@ internal sealed class TaskbarBatteryStrip : NativeWindow, IDisposable
 
     public void Dispose()
     {
+        StopHook();
         timer.Dispose();
         DestroyHandle();
+    }
+
+    private void StopHook()
+    {
+        if (foregroundHook == 0) return;
+        UnhookWinEvent(foregroundHook);
+        foregroundHook = 0;
     }
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
@@ -143,4 +174,8 @@ internal sealed class TaskbarBatteryStrip : NativeWindow, IDisposable
     [DllImport("gdi32.dll")] private static extern nint SelectObject(nint dc, nint obj);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint obj);
     [DllImport("gdi32.dll")] private static extern bool DeleteDC(nint dc);
+    private delegate void WinEvent(nint hook, uint type, nint hwnd, int objectId, int childId, uint thread, uint time);
+    [DllImport("user32.dll")] private static extern nint SetWinEventHook(uint first, uint last, nint module, WinEvent callback,
+        uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] private static extern bool UnhookWinEvent(nint hook);
 }
