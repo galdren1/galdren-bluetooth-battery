@@ -1,0 +1,83 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Validate release version
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content -Raw Directory.Build.props)).Project.PropertyGroup.Version
+          if ($env:GITHUB_REF_NAME -cne "v$version") { throw 'Tag and product version differ.' }
+      - name: Build installer and test upgrade from an earlier version
+        shell: pwsh
+        run: |
+          ./scripts/build.ps1 -Version 0.0.1
+          ./scripts/build.ps1
+          $version = ([xml](Get-Content -Raw Directory.Build.props)).Project.PropertyGroup.Version
+          ./scripts/smoke-install.ps1 -Installer "artifacts/release/galdren-bluetooth-battery-$version-win-x64.msi" -PreviousInstaller 'artifacts/release/galdren-bluetooth-battery-0.0.1-win-x64.msi'
+      - name: Audit dependencies
+        shell: pwsh
+        run: |
+          foreach ($project in @('src/Galdren.Battery.csproj', 'installer/Setup.wixproj')) {
+            $report = dotnet list $project package --vulnerable --include-transitive --format json | ConvertFrom-Json
+            $affected = @($report.projects.frameworks.topLevelPackages) + @($report.projects.frameworks.transitivePackages)
+            if ($affected | Where-Object vulnerabilities) { throw "Known vulnerable package in $project." }
+          }
+      - name: Upload the tested package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-x64
+          path: |
+            artifacts/release/*.msi
+            artifacts/release/*.sha256
+            !artifacts/release/*-0.0.1-win-x64.msi*
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: windows-x64
+          path: release
+      - name: Create or refresh the release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum --check ./*.sha256)
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
+            gh release upload "$RELEASE_TAG" ./release/* --clobber
+          else
+            gh release create "$RELEASE_TAG" ./release/* --title "$RELEASE_TAG" --notes-file RELEASE_NOTES.md --verify-tag --draft
+          fi
